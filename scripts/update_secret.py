@@ -70,7 +70,6 @@ def ensure_nacl():
         return True
     except Exception:
         return False
-    return False
 
 
 def infer_repo():
