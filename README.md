@@ -70,9 +70,21 @@ token 全程经 stdin 传给 `gh secret set`，不进命令行、不落仓库。
 > 刷新登录态，但云端 Secret 不会跟着变。JWT 的 `exp` 实测有效期约 30 天，过期后
 > 签到和猫猫旅行会**同时返回 HTTP 401**。
 >
-> - `--dry-run` / `--emit` 现在会打印 `有效期至 YYYY-MM-DD（剩余 N 天）`，照着它安排。
-> - 剩余 ≤7 天时，脚本会在邮件里追加「凭证即将到期」提醒，且**静默模式下也强制发信**。
-> - 真过期了：重新打开一次桌面端让它续期 → 重跑 `--emit` → 覆盖 `WB_AUTH_FILE`。
+> **推荐：一条命令直接更新（在本机终端跑，不用 gh、不用手工粘贴）**
+>
+> ```bash
+> cd /d/工作资料/计算机文件/wb-signin
+> python3 scripts/update_secret.py              # 读登录态 → 加密 → 写入 Secret
+> python3 scripts/update_secret.py --dry-run    # 只检查不写入
+> ```
+>
+> 脚本会打印新凭证的到期日，并在到期前 7 天给出「下次该跑」的日期。
+> 它复用 `git credential manager` 里已有的 GitHub 凭证，通过 GitHub Secrets API
+> 的公钥做 SealedBox 加密后写入；**token、PAT、base64 全程不打印、不落日志、不经聊天**。
+> 若 PAT 无权限或 PyNaCl 不可用，会自动降级为生成 `WB_AUTH_FILE.txt` 供网页粘贴。
+>
+> - 剩余 ≤7 天时，邮件里会追加「凭证即将到期」提醒，且**静默模式下也强制发信**。
+> - 真过期了：先打开一次桌面端让它续期，再跑上面的 `update_secret.py`。
 >
 > 实测案例：2026-10-09 导出的凭证 `exp=2026-11-06`，11-07 起连续漏签 3 天，
 > 直到重新导出才恢复。
@@ -114,7 +126,8 @@ Actions 页签点 **Run workflow**，或在仓库 Settings → Actions 启用。
 | 文件 | 作用 |
 |---|---|
 | `signin.py` | 上游签到核心脚本（来自 88lin/workbuddy-auto-signin，MIT） |
-| `scripts/refresh_secret.py` | 本机读登录态 → 注入 GitHub secret |
+| `scripts/refresh_secret.py` | 本机读登录态 → 导出 base64（手工粘贴 / gh 写入） |
+| `scripts/update_secret.py` | **一键更新 Secret**：读登录态 → 加密 → 直接写 GitHub（推荐） |
 | `scripts/run_daily.py` | 云端入口，编排签到 → 猫猫 → 推送 |
 | `scripts/push.py` | 邮件发送（SMTP），分区块 + 脱敏 |
 | `.github/workflows/daily-signin.yml` | 定时任务定义 |
