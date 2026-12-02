@@ -40,9 +40,45 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+# signin.py 位于仓库根目录，需一并加入模块搜索路径
+ROOT = os.path.dirname(HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
-# 复用刷新脚本里已验证过的登录态定位与提取逻辑，避免两份实现漂移
-from refresh_secret import find_auth_file, extract, to_auth_payload  # noqa: E402
+# 复用 signin.py 的登录态加载与解密链：WorkBuddy 5.11.3 起 accessToken
+# 是 sym-v1（AES-GCM）加密信封，必须由客户端运行时解密；refresh_secret.py
+# 只认明文，遇到加密凭据会直接拒绝，故这里改走 signin.py。
+import signin  # noqa: E402
+
+
+def find_auth_file():
+    path, _ = signin.find_auth_file()
+    return path
+
+
+def load_credentials(auth_path):
+    """返回 (明文 accessToken, uid, enterpriseId, domain)。
+
+    resolve_session() 内部会调用 WorkBuddy Electron 运行时解密 sym-v1，
+    明文 token 只在本进程内存中流转，不落盘、不打印。
+    """
+    session = signin.load_session_retry(auth_path)
+    resolved = signin.resolve_session(session)  # sym-v1 -> plaintext
+    auth = resolved["auth"]
+    account = resolved.get("account") or {}
+    token = auth.get("accessToken")
+    uid = account.get("uid")
+    if not token or not uid:
+        raise SystemExit("登录态文件结构异常：缺少 accessToken 或 uid")
+    return token, uid, account.get("enterpriseId") or "", auth.get("domain") or ""
+
+
+def to_auth_payload(token, uid, enterprise_id, domain):
+    """组装成 signin.py 期望的 session 结构（与 refresh_secret 一致）。"""
+    return {
+        "auth": {"accessToken": token, "domain": domain},
+        "account": {"uid": uid, "enterpriseId": enterprise_id},
+    }
 
 try:
     from nacl import encoding as nacl_encoding, public as nacl_public
@@ -174,16 +210,17 @@ def main():
     if not auth_path or not os.path.isfile(auth_path):
         raise SystemExit("未找到 WorkBuddy 登录态文件。请先打开一次桌面端确认已登录，"
                          "或用 --auth-file 指定路径。")
-    cred = extract(auth_path)
-    payload = to_auth_payload(cred)
+    token, uid, enterprise_id, domain = load_credentials(auth_path)
+    payload = to_auth_payload(token, uid, enterprise_id, domain)
     encoded = base64.b64encode(
         json.dumps(payload, ensure_ascii=False).encode("utf-8")
     ).decode("ascii")
 
-    days, expiry, _ = describe_expiry(cred["accessToken"])
+    days, expiry, _ = describe_expiry(token)
     print("[update] 登录态文件 :", auth_path)
-    print("[update] uid        :", cred["uid"])
-    print("[update] domain     :", payload["auth"]["domain"] or "<none>")
+    print("[update] 解密方式   : 运行时解密（sym-v1 / 明文通用）")
+    print("[update] uid        :", uid)
+    print("[update] domain     :", domain or "<none>")
     if expiry:
         print(f"[update] 凭证有效期 : 至 {expiry}（剩余 {days} 天）")
         if days <= 0:
